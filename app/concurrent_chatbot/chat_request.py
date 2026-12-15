@@ -44,10 +44,12 @@ def _new_id() -> int:
 
 
 class ChatRequest:
-    def __init__(self, session_id: str, prompt: str, timeout: Optional[float] = None) -> None:
+    def __init__(self, session_id: str, prompt: str, timeout: Optional[float] = None,
+                 priority: float = 0) -> None:
         self.id = _new_id()
         self.session_id = session_id
         self.prompt = prompt
+        self.priority = priority  # smaller = more urgent (used by priority scheduling)
         self.timeout = timeout  # seconds of streaming time allowed (None = no limit)
         self.cancel_event = threading.Event()  # set = "please stop"
         self.error: Optional[str] = None

@@ -40,9 +40,12 @@ class WorkerPool:
         queue_size: int = 16,
         max_concurrent_backend: int = 2,
         name: str = "worker",
+        key=None,
     ) -> None:
+        """`key` picks the scheduling policy: None = FIFO, or a function
+        request -> number where the smallest number runs first."""
         self._backend = backend if backend is not None else MockBackend()
-        self._buffer = BoundedBuffer(queue_size)
+        self._buffer = BoundedBuffer(queue_size, key=key)
         self._permits = threading.BoundedSemaphore(max_concurrent_backend)
         self._threads = [
             threading.Thread(target=self._worker_loop, name=f"{name}-{i + 1}", daemon=True)

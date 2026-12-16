@@ -13,7 +13,7 @@ The original files are also available at the Git tag [`coursework-original`](../
 
 ![Concurrent Chatbot talking to a local model](docs/gui-ollama.png)
 
-Four chats were sent at the same time to a local model (`llama3.2:1b` through Ollama). The left side shows the conversation in Chat 1, including a follow-up question ("Summarize your last answer in one sentence") that was answered using the earlier messages. Chat 4 was stopped with the **Stop** button while it was answering, which is the `cancelled` row.
+Four chats were sent at the same time to a local model (`gemma3:4b` through Ollama). The left side shows the conversation in Chat 1, including a follow-up question ("Summarize your last answer in one sentence") that was answered using the earlier messages. Chat 4 was stopped with the **Stop** button while it was answering, which is the `cancelled` row.
 
 The right side is the thread pool monitor. Each row is one request:
 

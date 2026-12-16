@@ -128,7 +128,15 @@ With the GIL, threads cannot run Python code in parallel, so CPU-bound work gain
 
 Running requests on several threads does not make the server parallel; the server's own setting decided the outcome. A single request takes about 0.9 s here, so the parallel runs are a 2.6 to 3.3 times speed-up over the serial one, not 4 times. The requests probably share the same GPU, but this was not measured.
 
-**Scheduling.** With one worker and a batch of jobs queued together, the tests check that FIFO runs the long job first (convoy effect), shortest-job-first runs it last and lowers average turnaround, and priority scheduling runs urgent chats first but leaves the lowest-priority job for last (starvation). Run `python3 -m experiments.scheduling` to see the numbers on your machine.
+**Scheduling** (`python3 -m experiments.scheduling`: one worker, six jobs queued together: a 0.40 s summary, four 0.08 s chats and a 0.08 s background ping):
+
+| Policy | Avg wait | Avg turnaround | Background ping finished after | Order |
+|---|---|---|---|---|
+| FIFO | 0.48 s | 0.61 s | 0.82 s | summary first |
+| Shortest job first | 0.21 s | 0.35 s | 0.42 s | summary last |
+| Priority (chats first) | 0.26 s | 0.40 s | 0.82 s | ping last |
+
+FIFO shows the convoy effect: the long job at the front delays every short one. Shortest job first lowers the average turnaround by about 43% compared with FIFO, but it needs to know job lengths in advance. Priority scheduling serves the urgent chats first, yet the lowest-priority job waited until the very end (0.82 s, the same as under FIFO); with a steady stream of urgent jobs it could starve. Aging (slowly raising the priority of jobs that have waited) is the usual cure and is not implemented here.
 
 ## What changed from the original coursework
 

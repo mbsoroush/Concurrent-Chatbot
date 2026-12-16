@@ -181,3 +181,7 @@ app/
 legacy/                 the original coursework
 docs/                   screenshots
 ```
+
+## License
+
+MIT. See [LICENSE](LICENSE).

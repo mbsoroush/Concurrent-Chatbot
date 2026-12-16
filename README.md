@@ -1,10 +1,37 @@
 # Concurrent Chatbot
 
-A desktop chatbot built to **show how operating-system concurrency works**: several chats talk to a local language model at the same time, served by a pool of threads with a bounded queue, locks, a semaphore, cancellation and clean shutdown. A live panel shows what every thread and request is doing.
+A desktop chatbot built to **show how operating-system concurrency works**. Several chats talk to a local language model at the same time, served by a pool of threads with a bounded queue, locks, a semaphore, cancellation and clean shutdown, while a live panel shows what every thread and request is doing. It is a rewrite of an operating systems course project, which is kept in this repository.
 
-![The app talking to a local model through Ollama](docs/gui-ollama.png)
+| Folder | What it is |
+|---|---|
+| [`app`](app) | The current version: thread pool, PySide6 window, Ollama backend, experiments and tests |
+| [`legacy`](legacy) | The original coursework, kept as it was (one change: the API key that had been committed is now a placeholder) |
 
-It started as an operating systems course project (see [`legacy/`](legacy/)). This version is a rewrite of it: the original had no real threads, so this one is built around them.
+The original files are also available at the Git tag [`coursework-original`](../../tree/coursework-original).
+
+## Screenshot
+
+![Concurrent Chatbot talking to a local model](docs/gui-ollama.png)
+
+Four chats were sent at the same time to a local model (`llama3.2:1b` through Ollama). The left side shows the conversation in Chat 1, including a follow-up question ("Summarize your last answer in one sentence") that was answered using the earlier messages. Chat 4 was stopped with the **Stop** button while it was answering, which is the `cancelled` row.
+
+The right side is the thread pool monitor. Each row is one request:
+
+| Column | Meaning |
+|---|---|
+| State | `queued`, `waiting` (for a free model slot), `running`, `done`, `cancelled`, `failed` or `timed_out` |
+| Worker | The worker thread that took the request |
+| Wait | Time spent in the queue before a worker took it |
+| First token | Time until the first word of the reply arrived |
+| Total | Time from sending the message to the end of the reply |
+
+## Features
+
+- Four chat tabs that run at the same time, each with its own conversation history
+- Replies stream in word by word, and **Stop** cancels a reply in progress
+- A live monitor of busy workers, queue length and every request's timings
+- Works with a local model through [Ollama](https://ollama.com), or with a built-in mock model that needs no setup
+- Experiments that reproduce a race condition, a deadlock, scheduling effects and the GIL, each with tests
 
 ## What it demonstrates
 
@@ -12,14 +39,14 @@ It started as an operating systems course project (see [`legacy/`](legacy/)). Th
 |---|---|
 | Producer-consumer problem, mutex, condition variables | `app/concurrent_chatbot/buffer.py` |
 | Thread pool, semaphore, cooperative cancellation, timeouts, graceful shutdown | `app/concurrent_chatbot/pool.py` |
-| Process-style state machine with atomic transitions | `app/concurrent_chatbot/chat_request.py` |
+| State machine with atomic transitions | `app/concurrent_chatbot/chat_request.py` |
 | Shared state protected by a lock; one reply at a time per chat | `app/concurrent_chatbot/controller.py` |
 | Blocking I/O and how to cancel it | `app/concurrent_chatbot/ollama_backend.py` |
 | Race condition and its fix | `app/experiments/race_condition.py` |
 | Deadlock and lock ordering | `app/experiments/deadlock.py` |
 | Scheduling: FIFO, shortest job first, priority, starvation | `app/experiments/scheduling.py` |
-| Client concurrency vs server parallelism | `app/experiments/ollama_parallel.py` |
 | Threads vs processes, the GIL, CPU-bound vs I/O-bound work | `app/experiments/cpu_bound.py` |
+| Client concurrency vs server parallelism | `app/experiments/ollama_parallel.py` |
 | GUI thread vs worker threads (Qt signals) | `app/gui/main_window.py` |
 
 ## How it works
@@ -36,9 +63,13 @@ flowchart LR
 
 Each request moves through `queued -> waiting -> running -> done` (or `cancelled`, `failed`, `timed_out`). The state change is a compare-and-set under a lock, so a cancel and a completion cannot both win.
 
-## Quick start
+## Tech stack
 
-Requires Python 3 and, for real answers, [Ollama](https://ollama.com).
+- Python 3, standard library only for the core (threads, locks, queues, `http.client`)
+- PySide6 (Qt) for the window
+- Ollama for local models (optional)
+
+## Run it
 
 ```bash
 git clone https://github.com/mbsoroush/Concurrent-Chatbot.git
@@ -52,17 +83,11 @@ ollama pull llama3.2:1b      # optional: a small model (about 1 GB)
 python3 -m gui
 ```
 
-Without Ollama running, the app falls back to a built-in **mock model** (fake replies with predictable timing). The window title shows which backend is active.
+Without Ollama running, the app falls back to the mock model (fake replies with predictable timing). The window title shows which backend is active. `Cmd+Return` sends a message.
 
-```bash
-python3 -m gui --backend mock --delay 0.03          # mock model
-python3 -m gui --backend ollama --model gemma3:4b   # another local model
-python3 -m gui --workers 6 --permits 3 --queue 16   # change the pool
-```
+## Run the tests and experiments
 
-`Cmd+Return` sends a message. **Stop** cancels a reply in progress.
-
-The core is standard library only. Tests and experiments need no installs:
+No installs are needed beyond Python:
 
 ```bash
 python3 -m unittest discover -v
@@ -73,6 +98,8 @@ python3 -m experiments.scheduling
 python3 -m experiments.cpu_bound --workers 10
 python3 -m experiments.ollama_parallel   # needs Ollama running
 ```
+
+The tests use a fake model server, so they run without Ollama.
 
 ## Experiment results
 
@@ -103,10 +130,36 @@ Running requests on several threads does not make the server parallel; the serve
 
 **Scheduling.** With one worker and a batch of jobs queued together, the tests check that FIFO runs the long job first (convoy effect), shortest-job-first runs it last and lowers average turnaround, and priority scheduling runs urgent chats first but leaves the lowest-priority job for last (starvation). Run `python3 -m experiments.scheduling` to see the numbers on your machine.
 
+## What changed from the original coursework
+
+- The original had no real threads: the API call ran on the GUI thread (the window froze while waiting) and the typing effect used `sleep()` with `processEvents()`. Replies now come from a pool of worker threads.
+- All four tabs shared one conversation history. Each chat now has its own, and only one reply per chat can be in progress.
+- Trimming a long history removed the system prompt first. It now keeps the system prompt and starts the history with a user message.
+- There was no error handling, so a failed request could close the app. Failures are now shown in the tab.
+- The OpenAI key was written in the source code. The new version needs no key by default, and OpenAI has since retired the model the original used.
+- Tests, experiments and a monitor panel are new.
+
+## Configuration
+
+Options for `python3 -m gui`:
+
+| Option | Default | Purpose |
+|---|---|---|
+| `--backend` | `auto` | `auto` uses Ollama if it is running, otherwise the mock; or choose `ollama` / `mock` |
+| `--model` | `llama3.2:1b` | Ollama model name |
+| `--host` | `http://localhost:11434` | Ollama address |
+| `--workers` | `4` | Worker threads |
+| `--permits` | `2` | Requests allowed to use the model at once (the semaphore) |
+| `--queue` | `8` | Size of the request queue |
+| `--chats` | `4` | Number of chat tabs |
+| `--delay` | `0.05` | Mock model: seconds per word |
+
+To let Ollama answer several requests at once, start it with `OLLAMA_NUM_PARALLEL=4 ollama serve`. More slots need more memory.
+
 ## Notes on the local model
 
 - Whether Ollama answers several requests at once depends on its settings (`OLLAMA_NUM_PARALLEL`) and available memory. In the author's runs it behaved one request at a time in one test and in parallel with the setting at 4 (see the results above). Either way the app's threads all show `running`; the **First token** column in the monitor shows whether a request waited inside the model server.
-- The default model is small, the context is short (2048 tokens), and Ollama unloads the model 2 minutes after the last request, to keep memory use low.
+- The default model is small, the context is short (2048 tokens), and Ollama unloads the model 2 minutes after the last request, to keep memory use low. A small model can give wrong answers.
 - Replies are plain text; Markdown formatting from the model is shown as typed.
 
 ## Limitations
@@ -123,10 +176,8 @@ Running requests on several threads does not make the server parallel; the serve
 app/
   concurrent_chatbot/   buffer, pool, requests, controller, backends (no dependencies)
   gui/                  PySide6 window and monitor panel
-  experiments/          race, deadlock, scheduling, threads vs processes
+  experiments/          race, deadlock, scheduling, threads vs processes, server parallelism
   tests/                unit tests (no real model needed)
-legacy/                 the original coursework, kept as it was
+legacy/                 the original coursework
 docs/                   screenshots
 ```
-
-The original coursework is also preserved at the Git tag [`coursework-original`](../../tree/coursework-original). One change was made to it: the OpenAI key that had been committed was replaced with a placeholder.

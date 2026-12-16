@@ -1,0 +1,132 @@
+# Concurrent Chatbot
+
+A desktop chatbot built to **show how operating-system concurrency works**: several chats talk to a local language model at the same time, served by a pool of threads with a bounded queue, locks, a semaphore, cancellation and clean shutdown. A live panel shows what every thread and request is doing.
+
+![The app talking to a local model through Ollama](docs/gui-ollama.png)
+
+It started as an operating systems course project (see [`legacy/`](legacy/)). This version is a rewrite of it: the original had no real threads, so this one is built around them.
+
+## What it demonstrates
+
+| Operating system idea | Where to look |
+|---|---|
+| Producer-consumer problem, mutex, condition variables | `app/concurrent_chatbot/buffer.py` |
+| Thread pool, semaphore, cooperative cancellation, timeouts, graceful shutdown | `app/concurrent_chatbot/pool.py` |
+| Process-style state machine with atomic transitions | `app/concurrent_chatbot/chat_request.py` |
+| Shared state protected by a lock; one reply at a time per chat | `app/concurrent_chatbot/controller.py` |
+| Blocking I/O and how to cancel it | `app/concurrent_chatbot/ollama_backend.py` |
+| Race condition and its fix | `app/experiments/race_condition.py` |
+| Deadlock and lock ordering | `app/experiments/deadlock.py` |
+| Scheduling: FIFO, shortest job first, priority, starvation | `app/experiments/scheduling.py` |
+| Client concurrency vs server parallelism | `app/experiments/ollama_parallel.py` |
+| Threads vs processes, the GIL, CPU-bound vs I/O-bound work | `app/experiments/cpu_bound.py` |
+| GUI thread vs worker threads (Qt signals) | `app/gui/main_window.py` |
+
+## How it works
+
+```mermaid
+flowchart LR
+    GUI["Qt window (GUI thread)"] -->|"send message"| CTRL["ChatController: history per chat, one lock"]
+    CTRL -->|"submit"| BUF["Bounded buffer: FIFO or priority"]
+    BUF --> WORKERS["Worker threads"]
+    WORKERS --> SEM["Semaphore: max concurrent model calls"]
+    SEM --> MODEL["Backend: Ollama or mock"]
+    WORKERS -. "state and text events (Qt signals)" .-> GUI
+```
+
+Each request moves through `queued -> waiting -> running -> done` (or `cancelled`, `failed`, `timed_out`). The state change is a compare-and-set under a lock, so a cancel and a completion cannot both win.
+
+## Quick start
+
+Requires Python 3 and, for real answers, [Ollama](https://ollama.com).
+
+```bash
+git clone https://github.com/mbsoroush/Concurrent-Chatbot.git
+cd Concurrent-Chatbot/app
+
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+
+ollama pull llama3.2:1b      # optional: a small model (about 1 GB)
+python3 -m gui
+```
+
+Without Ollama running, the app falls back to a built-in **mock model** (fake replies with predictable timing). The window title shows which backend is active.
+
+```bash
+python3 -m gui --backend mock --delay 0.03          # mock model
+python3 -m gui --backend ollama --model gemma3:4b   # another local model
+python3 -m gui --workers 6 --permits 3 --queue 16   # change the pool
+```
+
+`Cmd+Return` sends a message. **Stop** cancels a reply in progress.
+
+The core is standard library only. Tests and experiments need no installs:
+
+```bash
+python3 -m unittest discover -v
+python3 demo_core.py
+python3 -m experiments.race_condition
+python3 -m experiments.deadlock
+python3 -m experiments.scheduling
+python3 -m experiments.cpu_bound --workers 10
+python3 -m experiments.ollama_parallel   # needs Ollama running
+```
+
+## Experiment results
+
+Measured on a MacBook Air (Apple M5, 10 logical CPUs, 16 GB RAM) with Python 3.15.2 (GIL enabled). Timing varies from run to run; the pattern is what matters.
+
+**Race condition.** Handing out IDs with a read and a write as two separate steps, from 8 threads: 1,338 of 1,600 IDs were duplicates and the counter ended at 226 instead of 1,600. With a lock around the two steps: no duplicates. A plain `counter += 1` loop lost nothing in this Python build, which is luck of the interpreter, not a guarantee. The demo adds `time.sleep(0)` between read and write to make the bug appear on demand.
+
+**Deadlock.** Two opposite transfers (A to B and B to A) each took one lock and waited for the other: the deadlock state was reached and only a timeout ended it. Locking accounts in a fixed order (lowest id first) never deadlocked: both transfers finished in 0.41 s.
+
+**Threads vs processes** (20 tasks, 10 workers):
+
+| Work | Sequential | Threads | Processes |
+|---|---|---|---|
+| CPU-bound (pure Python, prime counting) | 5.33 s | 5.39 s (0.99x) | 1.15 s (4.64x) |
+| I/O-bound (waiting 0.3 s per task) | 6.06 s | 0.61 s (9.97x) | 0.72 s (8.38x) |
+
+With the GIL, threads cannot run Python code in parallel, so CPU-bound work gains nothing from them. Waiting releases the GIL, so threads overlap waits well. Processes use several cores, but the speed-up is below 10x. The chip has a mix of performance and efficiency cores, which is a likely reason; this was not measured separately.
+
+**Client concurrency vs server parallelism** (`python3 -m experiments.ollama_parallel`: 4 requests sent at once to `llama3.2:1b`, 80 tokens each, same client code and 4 threads in every run):
+
+| Model server | First tokens arrived at | All four finished after |
+|---|---|---|
+| Earlier run (setting not recorded; behaved serially) | 0.03, 0.91, 1.80, 2.68 s (a staircase) | 3.55 s |
+| `OLLAMA_NUM_PARALLEL=4`, run 1 | 0.03, 0.33, 0.33, 0.33 s | 1.35 s |
+| `OLLAMA_NUM_PARALLEL=4`, run 2 | 0.02, 0.05, 0.05, 0.05 s | 1.08 s |
+
+Running requests on several threads does not make the server parallel; the server's own setting decided the outcome. A single request takes about 0.9 s here, so the parallel runs are a 2.6 to 3.3 times speed-up over the serial one, not 4 times. The requests probably share the same GPU, but this was not measured.
+
+**Scheduling.** With one worker and a batch of jobs queued together, the tests check that FIFO runs the long job first (convoy effect), shortest-job-first runs it last and lowers average turnaround, and priority scheduling runs urgent chats first but leaves the lowest-priority job for last (starvation). Run `python3 -m experiments.scheduling` to see the numbers on your machine.
+
+## Notes on the local model
+
+- Whether Ollama answers several requests at once depends on its settings (`OLLAMA_NUM_PARALLEL`) and available memory. In the author's runs it behaved one request at a time in one test and in parallel with the setting at 4 (see the results above). Either way the app's threads all show `running`; the **First token** column in the monitor shows whether a request waited inside the model server.
+- The default model is small, the context is short (2048 tokens), and Ollama unloads the model 2 minutes after the last request, to keep memory use low.
+- Replies are plain text; Markdown formatting from the model is shown as typed.
+
+## Limitations
+
+- Cancellation is cooperative. For Ollama a watcher thread closes the connection to interrupt a blocked read; a backend stuck in a call that cannot be interrupted could not be stopped this way.
+- Timeouts are checked between pieces of the reply, not in the middle of one.
+- A cancelled request waiting in the queue keeps its slot until a worker removes it.
+- Python threads are limited by the GIL for CPU-heavy work (see the table above).
+- The window was tested on macOS only. Tests ran on Python 3.12 (Linux) and 3.15 (macOS).
+
+## Repository layout
+
+```
+app/
+  concurrent_chatbot/   buffer, pool, requests, controller, backends (no dependencies)
+  gui/                  PySide6 window and monitor panel
+  experiments/          race, deadlock, scheduling, threads vs processes
+  tests/                unit tests (no real model needed)
+legacy/                 the original coursework, kept as it was
+docs/                   screenshots
+```
+
+The original coursework is also preserved at the Git tag [`coursework-original`](../../tree/coursework-original). One change was made to it: the OpenAI key that had been committed was replaced with a placeholder.

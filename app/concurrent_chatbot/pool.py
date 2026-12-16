@@ -167,7 +167,13 @@ class WorkerPool:
 
     def _stream(self, req: ChatRequest) -> None:
         deadline = None if req.timeout is None else time.monotonic() + req.timeout
-        stream = iter(self._backend.stream(req.prompt, req.cancel_event))
+        # Backends that need the whole conversation implement stream_request(req);
+        # simple ones only implement stream(prompt, cancel_event).
+        stream_request = getattr(self._backend, "stream_request", None)
+        if stream_request is not None:
+            stream = iter(stream_request(req))
+        else:
+            stream = iter(self._backend.stream(req.prompt, req.cancel_event))
         try:
             for chunk in stream:
                 if req.cancel_event.is_set():

@@ -1,13 +1,8 @@
 # Concurrent Chatbot
 
-A desktop chatbot built to **show how operating-system concurrency works**. Several chats talk to a local language model at the same time, served by a pool of threads with a bounded queue, locks, a semaphore, cancellation and clean shutdown, while a live panel shows what every thread and request is doing. It is a rewrite of an operating systems course project, which is kept in this repository.
+A desktop chatbot built to **show how operating-system concurrency works**. Several chats talk to a local language model at the same time, served by a pool of threads with a bounded queue, locks, a semaphore, cancellation and clean shutdown, while a live panel shows what every thread and request is doing. It is a rewrite of an operating systems course project, which is kept in this repository's history.
 
-| Folder | What it is |
-|---|---|
-| [`app`](app) | The current version: thread pool, PySide6 window, Ollama backend, experiments and tests |
-| [`legacy`](legacy) | The original coursework, kept as it was (one change: the API key that had been committed is now a placeholder) |
-
-The original files are also available at the Git tag [`coursework-original`](../../tree/coursework-original).
+The code is in [`app`](app). The original coursework it grew out of is described under [History](#history).
 
 ## Screenshot
 
@@ -138,7 +133,13 @@ Running requests on several threads does not make the server parallel; the serve
 
 FIFO shows the convoy effect: the long job at the front delays every short one. Shortest job first lowers the average turnaround by about 43% compared with FIFO, but it needs to know job lengths in advance. Priority scheduling serves the urgent chats first, yet the lowest-priority job waited until the very end (0.82 s, the same as under FIFO); with a steady stream of urgent jobs it could starve. Aging (slowly raising the priority of jobs that have waited) is the usual cure and is not implemented here.
 
-## What changed from the original coursework
+## History
+
+This project started as an operating systems course project: a desktop chatbot written with PyQt5 that sent every message to OpenAI's `gpt-3.5-turbo` API. It had four chat tabs, kept the conversation history, counted tokens with `tiktoken` to trim long conversations, and typed each reply out character by character. It was meant to demonstrate multithreading. The code was a single `main.py`, with a `requrements.txt` and a README.
+
+Those files are no longer on the main branch. They are kept, with their original commit history, at the Git tag [`coursework-original`](https://github.com/mbsoroush/Concurrent-Chatbot/tree/coursework-original). When the repository was cleaned up, the OpenAI key that had been committed was replaced with a placeholder.
+
+What changed in this version:
 
 - The original had no real threads: the API call ran on the GUI thread (the window froze while waiting) and the typing effect used `sleep()` with `processEvents()`. Replies now come from a pool of worker threads.
 - All four tabs shared one conversation history. Each chat now has its own, and only one reply per chat can be in progress.
@@ -186,7 +187,6 @@ app/
   gui/                  PySide6 window and monitor panel
   experiments/          race, deadlock, scheduling, threads vs processes, server parallelism
   tests/                unit tests (no real model needed)
-legacy/                 the original coursework
 docs/                   screenshots
 ```
 

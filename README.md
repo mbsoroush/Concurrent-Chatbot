@@ -1,4 +1,4 @@
-# Concurrent Chatbot
+# 💬 Concurrent Chatbot
 
 A desktop chatbot built to **show how operating-system concurrency works**. Several chats talk to a local language model at the same time, served by a pool of threads with a bounded queue, locks, a semaphore, cancellation and clean shutdown, while a live panel shows what every thread and request is doing. It is a rewrite of an operating systems course project, which is kept in this repository's history.
 
@@ -192,4 +192,4 @@ docs/                   screenshots
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
